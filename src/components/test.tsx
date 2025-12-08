@@ -3,29 +3,28 @@ import { render, screen } from '@testing-library/react'
 import App from './App'
 
 describe('<App />', () => {
-  it('should render the App', () => {
+  it('renders the language and tools editor', () => {
     const { container } = render(<App />)
 
     expect(
       screen.getByRole('heading', {
-        name: /Welcome!/i,
+        name: /language we use/i,
         level: 1
       })
     ).toBeInTheDocument()
 
-    expect(
-      screen.getByText(
-        /This is a boilerplate build with Vite, React 18, TypeScript, Vitest, Testing Library, TailwindCSS 3, Eslint and Prettier./i
-      )
-    ).toBeInTheDocument()
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/description/i)).toBeInTheDocument()
+    expect(screen.getByText(/Contract \(PNG or JPG\)/i)).toBeInTheDocument()
+
+    expect(screen.getByText(/Language Icons/i)).toBeInTheDocument()
+    expect(screen.getByText(/Drag and drop file/i)).toBeInTheDocument()
 
     expect(
-      screen.getByRole('link', {
-        name: /start building for free/i
+      screen.getByRole('button', {
+        name: /Save Changes/i
       })
     ).toBeInTheDocument()
-
-    expect(screen.getByRole('img')).toBeInTheDocument()
 
     expect(container.firstChild).toBeInTheDocument()
   })

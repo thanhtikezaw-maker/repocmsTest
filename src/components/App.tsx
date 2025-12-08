@@ -1,162 +1,67 @@
 "use client";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 
-const DEFAULT_API_URL = "http://localhost:8090/api/about-us";
+const DEFAULT_API_URL = "http://localhost:8090/api/language-and-tools";
 const DEFAULT_TOKEN =
-  "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4NjZjNDM3Yi1kZmQxLTRiYjEtYTU5Ny1iM2YxZjNkYTc0NzAiLCJ1c2VySWQiOiI4NjZjNDM3Yi1kZmQxLTRiYjEtYTU5Ny1iM2YxZjNkYTc0NzAiLCJyb2xlSWQiOiIwM2JiZDliMi04YjdiLTRhNWUtOWRjNS01YjQ0NGI4MWI5MmEiLCJpYXQiOjE3NjUxMTMxNzEsImV4cCI6MTc2NTExNjE3MX0.HD7UpDN32oCgfydysOkvdQm4JT312VkBDLEHXMMf7n4";
+  "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4NzA0YTQ4ZS04N2IwLTQzNGItYTY4MC1lOTI4YzVlZjdmNWIiLCJ1c2VySWQiOiI4NzA0YTQ4ZS04N2IwLTQzNGItYTY4MC1lOTI4YzVlZjdmNWIiLCJyb2xlSWQiOiJiNDBkOWYwZS0yNTc5LTRmZTgtOGNjMy03ZDE3ODczYTQ4NzgiLCJpYXQiOjE3NjUyMDQ3MTQsImV4cCI6MTc2NTIwNzcxNH0.hj0KRf6yTQuDM2fczWgKgg6OaN5377PrVeziPq5VrFE";
 
-const ABOUT_DESCRIPTION_LIMIT = 200;
-const HIGHLIGHT_DESCRIPTION_LIMIT = 200;
+const DESCRIPTION_LIMIT = 200;
+const IS_TEST_MODE = import.meta.env.MODE === "test";
 
-type UploadValue = {
+type ApiIcon = {
+  iconId?: string | null;
+  iconUrl?: string | null;
+};
+
+type ExistingIcon = {
+  id: string;
   url: string;
+};
+
+type PendingIcon = {
+  id: string;
   preview: string;
-  file: File | null;
+  file: File;
 };
 
-type AboutInfo = {
-  title: string;
-  subtitle: string;
-  description: string;
-  photo: UploadValue;
+type FeedbackState = { type: "success" | "error"; message: string } | null;
+
+type FetchOptions = {
+  quiet?: boolean;
 };
-
-type HighlightKey = "mission" | "vision" | "passion";
-
-type HighlightSection = {
-  key: HighlightKey;
-  label: string;
-  heading: string;
-  description: string;
-  icon: UploadValue;
-};
-
-type AboutResponse = {
-  title?: string | null;
-  subtitle?: string | null;
-  description?: string | null;
-  photoUrl?: string | null;
-  missionHeading?: string | null;
-  missionDescription?: string | null;
-  missionIconUrl?: string | null;
-  visionHeading?: string | null;
-  visionDescription?: string | null;
-  visionIconUrl?: string | null;
-  passionHeading?: string | null;
-  passionDescription?: string | null;
-  passionIconUrl?: string | null;
-};
-
-type HighlightMeta = {
-  key: HighlightKey;
-  label: string;
-  headingField: keyof AboutResponse;
-  descriptionField: keyof AboutResponse;
-  iconUrlField: keyof AboutResponse;
-  iconFileField: string;
-};
-
-const previewUrl = (url?: string | null) => (url && url.trim().length ? url : "");
 
 const normalizeAssetUrl = (url?: string | null) => {
   if (!url) return "";
-  const trimmed = url.trim();
-  if (!trimmed) return "";
-
-  const [pathWithoutQuery] = trimmed.split("?");
-  const tail = pathWithoutQuery.split("/").pop() || "";
-
-  if (tail.includes("%3A")) {
-    try {
-      const decoded = decodeURIComponent(tail);
-      if (decoded.startsWith("http")) {
-        return decoded;
-      }
-    } catch {
-      // fall back to the original
-    }
-  }
-
-  return pathWithoutQuery;
+  return url.trim();
 };
 
-const createUploadValue = (url?: string | null): UploadValue => ({
-  url: normalizeAssetUrl(url),
-  preview: previewUrl(url),
-  file: null,
+const getRandomId = () => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+};
+
+const mapApiIcons = (items?: ApiIcon[]): ExistingIcon[] => {
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((item) => item?.iconUrl)
+    .map((item) => ({
+      id: item?.iconId ? String(item.iconId) : getRandomId(),
+      url: normalizeAssetUrl(item?.iconUrl),
+    }));
+};
+
+const createPendingIcon = (file: File): PendingIcon => ({
+  id: getRandomId(),
+  preview: URL.createObjectURL(file),
+  file,
 });
 
-const createInitialAbout = (): AboutInfo => ({
-  title: "",
-  subtitle: "",
-  description: "",
-  photo: createUploadValue(),
-});
-
-const HIGHLIGHT_META: HighlightMeta[] = [
-  {
-    key: "mission",
-    label: "Our Mission",
-    headingField: "missionHeading",
-    descriptionField: "missionDescription",
-    iconUrlField: "missionIconUrl",
-    iconFileField: "missionIcon",
-  },
-  {
-    key: "vision",
-    label: "Our Vision",
-    headingField: "visionHeading",
-    descriptionField: "visionDescription",
-    iconUrlField: "visionIconUrl",
-    iconFileField: "visionIcon",
-  },
-  {
-    key: "passion",
-    label: "Our Passion",
-    headingField: "passionHeading",
-    descriptionField: "passionDescription",
-    iconUrlField: "passionIconUrl",
-    iconFileField: "passionIcon",
-  },
-];
-
-const createDefaultHighlights = (): HighlightSection[] =>
-  HIGHLIGHT_META.map((meta) => ({
-    key: meta.key,
-    label: meta.label,
-    heading: meta.label,
-    description: "",
-    icon: createUploadValue(),
-  }));
-
-const RichTextToolbar = () => (
-  <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm text-gray-500">
-    <button type="button" className="flex items-center gap-1 rounded border border-transparent px-2 py-1 font-semibold text-gray-800">
-      Paragraph
-      <span className="text-xs text-gray-400">▼</span>
-    </button>
-    <span className="h-4 w-px bg-gray-300" />
-    {["B", "I", "U"].map((item) => (
-      <button key={item} type="button" className="rounded px-2 py-1 font-semibold text-gray-500 hover:bg-gray-100">
-        {item}
-      </button>
-    ))}
-    <span className="h-4 w-px bg-gray-300" />
-    {[
-      { label: "•", sr: "Bulleted list" },
-      { label: "1.", sr: "Numbered list" },
-      { label: "≡", sr: "Align left" },
-      { label: "≣", sr: "Align center" },
-    ].map((action) => (
-      <button key={action.label} type="button" className="rounded px-2 py-1 text-gray-500 hover:bg-gray-100" aria-label={action.sr}>
-        {action.label}
-      </button>
-    ))}
-  </div>
-);
-
-export default function AboutEditorPage() {
+export default function LanguageToolsEditor() {
   const storedApi = typeof window !== "undefined" ? localStorage.getItem("apiUrl") : null;
   const storedToken = typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
@@ -164,143 +69,147 @@ export default function AboutEditorPage() {
   const [token, setToken] = useState(storedToken || DEFAULT_TOKEN);
   const [showToken, setShowToken] = useState(false);
 
-  const [aboutInfo, setAboutInfo] = useState<AboutInfo>(() => createInitialAbout());
-  const [highlightSections, setHighlightSections] = useState<HighlightSection[]>(() => createDefaultHighlights());
+  const [title, setTitle] = useState("Language We Use");
+  const [description, setDescription] = useState(
+    "Thousands of programming languages - often classified as imperative, functional, logic, or object-oriented - have been developed for a wide variety of uses."
+  );
+  const [isPublished, setIsPublished] = useState(true);
+  const [existingIcons, setExistingIcons] = useState<ExistingIcon[]>([]);
+  const [pendingIcon, setPendingIcon] = useState<PendingIcon | null>(null);
+  const [deletedIconIds, deleteIconsByIds] = useState<string[]>([]);
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackState>(null);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const statusMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!statusMenuOpen) return;
+
+    const handleClick = (event: MouseEvent) => {
+      if (!statusMenuRef.current) return;
+      if (!statusMenuRef.current.contains(event.target as Node)) {
+        setStatusMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [statusMenuOpen]);
+
+  const clearPendingIcon = useCallback(() => {
+    setPendingIcon((prev) => {
+      if (prev?.preview) {
+        URL.revokeObjectURL(prev.preview);
+      }
+      return null;
+    });
+  }, []);
 
   const buildAuthHeader = () => {
     const trimmed = token.trim();
     return trimmed.startsWith("Bearer ") ? trimmed : `Bearer ${trimmed}`;
   };
 
-  // Load existing copy so editors continue from saved content.
-  const fetchData = async () => {
-    try {
-      const res = await axios.get(apiUrl, { headers: { Authorization: buildAuthHeader() } });
-      const aboutPayload: AboutResponse = res.data?.data || {};
+  const fetchData = useCallback(
+    async ({ quiet }: FetchOptions = {}) => {
+      const trimmedToken = token.trim();
+      if (!trimmedToken) {
+        if (!quiet) {
+          setFeedback({ type: "error", message: "Add a bearer token to fetch content." });
+        }
+        return;
+      }
 
-      setAboutInfo({
-        title: aboutPayload.title || "",
-        subtitle: aboutPayload.subtitle || "",
-        description: aboutPayload.description || "",
-        photo: createUploadValue(aboutPayload.photoUrl),
-      });
+      setIsLoading(true);
+      if (!quiet) {
+        setFeedback(null);
+      }
 
-      setHighlightSections(
-        HIGHLIGHT_META.map((meta) => ({
-          key: meta.key,
-          label: meta.label,
-          heading: (aboutPayload[meta.headingField] as string) || meta.label,
-          description: (aboutPayload[meta.descriptionField] as string) || "",
-          icon: createUploadValue(aboutPayload[meta.iconUrlField] as string | undefined),
-        }))
-      );
-    } catch (error) {
-      console.error("Failed to fetch about data:", error);
-    }
+      try {
+        const res = await axios.get(apiUrl, {
+          headers: { Authorization: buildAuthHeader() },
+        });
+
+        const payload = res.data?.data || res.data || {};
+        setTitle(payload.title || "Language We Use");
+        setDescription(payload.description || "");
+        setIsPublished(Boolean(payload.isPublished));
+        setExistingIcons(mapApiIcons(payload.icons));
+        clearPendingIcon();
+        deleteIconsByIds([]);
+
+        if (!quiet) {
+          setFeedback({ type: "success", message: "Content loaded" });
+        }
+      } catch (error) {
+        console.error("Failed to load language data", error);
+        setFeedback({ type: "error", message: "Failed to fetch content" });
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [apiUrl, token, clearPendingIcon]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || IS_TEST_MODE) return;
+    if (!token.trim()) return;
+    fetchData({ quiet: true }).catch(() => {
+      /* handled inside */
+    });
+  }, [fetchData, token]);
+
+  const handleIconUpload = (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+
+    setPendingIcon((prev) => {
+      if (prev?.preview) {
+        URL.revokeObjectURL(prev.preview);
+      }
+      return createPendingIcon(file);
+    });
   };
 
-  const handleAboutText = (field: keyof AboutInfo, value: string) => {
-    setAboutInfo((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const handleAboutPhotoUrl = (value: string) => {
-    setAboutInfo((prev) => ({
-      ...prev,
-      photo: {
-        ...prev.photo,
-        url: value,
-      },
-    }));
-  };
-
-  const handleAboutFile = (file: File | null) => {
-    setAboutInfo((prev) => ({
-      ...prev,
-      photo: {
-        url: file ? "" : prev.photo.url,
-        preview: file ? URL.createObjectURL(file) : prev.photo.preview,
-        file,
-      },
-    }));
-  };
-
-  const handleHighlightDescription = (index: number, value: string) => {
-    setHighlightSections((prev) =>
-      prev.map((section, idx) => (idx === index ? { ...section, description: value } : section))
-    );
-  };
-
-  const handleHighlightHeading = (index: number, value: string) => {
-    setHighlightSections((prev) =>
-      prev.map((section, idx) => (idx === index ? { ...section, heading: value } : section))
-    );
-  };
-
-  const handleHighlightIconUrl = (index: number, value: string) => {
-    setHighlightSections((prev) =>
-      prev.map((section, idx) =>
-        idx === index
-          ? {
-              ...section,
-              icon: {
-                ...section.icon,
-                url: value,
-              },
-            }
-          : section
-      )
-    );
-  };
-
-  const handleHighlightFile = (index: number, file: File | null) => {
-    setHighlightSections((prev) =>
-      prev.map((section, idx) =>
-        idx === index
-          ? {
-              ...section,
-              icon: {
-                url: file ? "" : section.icon.url,
-                preview: file ? URL.createObjectURL(file) : section.icon.preview,
-                file,
-              },
-            }
-          : section
-      )
-    );
+  const deleteExistingIcon = (id: string) => {
+    setExistingIcons((prev) => prev.filter((icon) => icon.id !== id));
+    deleteIconsByIds((prev) => {
+      if (prev.includes(id)) return prev;
+      return [...prev, id];
+    });
   };
 
   const resetForm = () => {
-    setAboutInfo(createInitialAbout());
-    setHighlightSections(createDefaultHighlights());
+    setTitle("Language We Use");
+    setDescription(
+      "Thousands of programming languages - often classified as imperative, functional, logic, or object-oriented - have been developed for a wide variety of uses."
+    );
+    setIsPublished(true);
+    setExistingIcons([]);
+    clearPendingIcon();
+    deleteIconsByIds([]);
+    setFeedback(null);
   };
 
-  // Gather text + files and push everything back to the CMS.
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFeedback(null);
+    setIsSubmitting(true);
 
     try {
       const formData = new FormData();
-      formData.append("title", aboutInfo.title);
-      formData.append("subtitle", aboutInfo.subtitle);
-      formData.append("description", aboutInfo.description);
-      formData.append("photoUrl", aboutInfo.photo.url);
+      formData.append("title", title);
+      formData.append("description", description);
+      formData.append("isPublished", String(isPublished));
 
-      if (aboutInfo.photo.file) {
-        formData.append("photo", aboutInfo.photo.file);
-      }
-
-      highlightSections.forEach((section) => {
-        const meta = HIGHLIGHT_META.find((item) => item.key === section.key);
-        if (!meta) return;
-
-        formData.append(meta.headingField, section.heading);
-        formData.append(meta.descriptionField, section.description);
-        formData.append(meta.iconUrlField, section.icon.url);
-
-        if (section.icon.file) {
-          formData.append(meta.iconFileField, section.icon.file);
-        }
+      deletedIconIds.forEach((id) => {
+        formData.append("deleteIconsByIds[]", id);
       });
+      if (pendingIcon) {
+        formData.append("icons", pendingIcon.file);
+      }
 
       await axios.post(apiUrl, formData, {
         headers: {
@@ -309,244 +218,292 @@ export default function AboutEditorPage() {
         },
       });
 
-      await fetchData();
-      alert("About content saved");
+      setFeedback({ type: "success", message: "Language content saved" });
+      clearPendingIcon();
+      await fetchData({ quiet: true });
     } catch (error) {
-      console.error("Failed to save about content:", error);
-      alert("Saving failed");
+      console.error("Failed to save language data", error);
+      setFeedback({ type: "error", message: "Unable to save content" });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
+  const statusLabel = isPublished ? "Published" : "Draft";
+
   return (
-    <>
-      <div className="mb-6 flex flex-col gap-4 p-6 max-w-6xl mx-auto">
-        <button
-          type="button"
-          onClick={fetchData}
-          className="mb-4 w-32 rounded-md border border-indigo-100 bg-white py-2 text-sm font-semibold text-indigo-600 shadow-sm hover:bg-indigo-50"
-        >
-          Fetch
-        </button>
-
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">API URL</label>
-          <input
-            type="text"
-            value={apiUrl}
-            onChange={(e) => {
-              setApiUrl(e.target.value);
-              localStorage.setItem("apiUrl", e.target.value);
-            }}
-            className="mt-1 w-full rounded-md border px-3 py-2 text-gray-900"
-          />
-        </div>
-
-        <div>
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Bearer Token</label>
-          <div className="relative">
+    <div className="min-h-screen bg-gradient-to-bl from-slate-100 via-white to-slate-50 pb-20">
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mb-6 grid gap-4 md:grid-cols-2">
+          <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+            <label htmlFor="api-url" className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              API URL
+            </label>
             <input
-              type={showToken ? "text" : "password"}
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value);
-                localStorage.setItem("token", e.target.value);
+              id="api-url"
+              type="text"
+              value={apiUrl}
+              placeholder="http://localhost:8090/api/language-and-tools"
+              onChange={(event) => {
+                const value = event.target.value;
+                setApiUrl(value);
+                if (typeof window !== "undefined") {
+                  localStorage.setItem("apiUrl", value);
+                }
               }}
-              className="mt-1 w-full rounded-md border px-3 py-2 pr-10 text-gray-900"
+              className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-2 text-sm"
             />
-            <button
-              type="button"
-              onClick={() => setShowToken(!showToken)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500"
-            >
-              {showToken ? "🙈" : "👁️"}
-            </button>
+            <p className="mt-2 text-xs text-gray-500">Update this if your CMS runs on a different host or path.</p>
+          </div>
+
+          <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+            <label htmlFor="api-token" className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Bearer Token
+            </label>
+            <div className="relative mt-2">
+              <input
+                id="api-token"
+                type={showToken ? "text" : "password"}
+                value={token}
+                placeholder="Paste your JWT here"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setToken(value);
+                  if (typeof window !== "undefined") {
+                    localStorage.setItem("token", value);
+                  }
+                }}
+                className="w-full rounded-xl border border-gray-200 px-4 py-2 pr-12 text-sm"
+              />
+              <button type="button" onClick={() => setShowToken((prev) => !prev)} className="absolute inset-y-0 right-3 flex items-center text-lg">
+                {showToken ? "🙈" : "👁️"}
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-gray-500">Make sure this token has permission to fetch and save Language & Tools.</p>
           </div>
         </div>
-      </div>
 
-      <form onSubmit={handleSubmit} className="min-h-screen bg-gray-50 p-6">
-        <div className="mx-auto max-w-6xl space-y-8">
-          <section className="rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
-            <div className="border-b border-indigo-100 pb-4">
-              <h2 className="text-2xl font-semibold text-gray-900">About Us</h2>
+        <form onSubmit={handleSubmit} className="space-y-8">
+          <section className="rounded-3xl border border-indigo-100 bg-white shadow-xl shadow-indigo-100/40">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 px-8 pb-6 pt-8">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.3em] text-indigo-400">Language Library</p>
+                <h1 className="mt-2 text-3xl font-semibold text-gray-900">{title || "Language We Use"}</h1>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => fetchData()}
+                  disabled={isLoading}
+                  className="rounded-full border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-600 transition hover:border-indigo-200 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isLoading ? "Loading..." : "Fetch Latest"}
+                </button>
+
+                <div className="flex gap-1 rounded-full border border-gray-200 p-1">
+                  {[
+                    { label: "Night", icon: "🌙" },
+                    { label: "Day", icon: "☀️" },
+                  ].map((item) => (
+                    <button key={item.label} type="button" className="rounded-full px-3 py-1 text-lg">
+                      <span aria-hidden>{item.icon}</span>
+                      <span className="sr-only">{item.label} mode</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-3 rounded-full border border-gray-100 bg-gray-50 px-4 py-2">
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900">Mr. Brown</p>
+                    <p className="text-xs text-gray-500">Admin</p>
+                  </div>
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">MB</div>
+                </div>
+
+                <div className="relative" ref={statusMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setStatusMenuOpen((prev) => !prev)}
+                    className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold ${isPublished ? "border-green-200 bg-green-50 text-green-700" : "border-amber-200 bg-amber-50 text-amber-700"
+                      }`}
+                  >
+                    {statusLabel}
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-4 w-4">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                  {statusMenuOpen && (
+                    <div className="absolute right-0 z-20 mt-2 w-40 rounded-2xl border border-gray-100 bg-white shadow-xl">
+                      {[
+                        { label: "Published", value: true },
+                        { label: "Draft", value: false },
+                      ].map((option) => (
+                        <button
+                          key={option.label}
+                          type="button"
+                          onClick={() => {
+                            setIsPublished(option.value);
+                            setStatusMenuOpen(false);
+                          }}
+                          className="block w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="mt-6 grid grid-cols-1 gap-6">
-              <div>
-                <label className="text-sm font-medium text-gray-700">Title</label>
-                <input
-                  type="text"
-                  value={aboutInfo.title}
-                  onChange={(e) => handleAboutText("title", e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2"
-                />
-              </div>
-
-              <div>
-                <label className="text-sm font-medium text-gray-700">Sub Title</label>
-                <input
-                  type="text"
-                  value={aboutInfo.subtitle}
-                  onChange={(e) => handleAboutText("subtitle", e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium text-gray-700">Description</label>
-                  <span className="text-xs font-semibold text-indigo-600">
-                    {aboutInfo.description.length}/{ABOUT_DESCRIPTION_LIMIT}
-                  </span>
+            <div className="space-y-8 px-8 py-8">
+              {feedback && (
+                <div
+                  className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${feedback.type === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+                    }`}
+                >
+                  {feedback.message}
                 </div>
-                <div className="mt-1 rounded-2xl border border-gray-200">
-                  <RichTextToolbar />
+              )}
+
+              <div className="grid gap-6">
+                <div>
+                  <label htmlFor="language-title" className="text-sm font-semibold text-gray-700">
+                    Title
+                  </label>
+                  <input
+                    id="language-title"
+                    type="text"
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 text-gray-900 shadow-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="language-description" className="text-sm font-semibold text-gray-700">
+                      Description
+                    </label>
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600">
+                      {description.length}/{DESCRIPTION_LIMIT}
+                    </span>
+                  </div>
                   <textarea
-                    maxLength={ABOUT_DESCRIPTION_LIMIT}
-                    value={aboutInfo.description}
-                    onChange={(e) => handleAboutText("description", e.target.value)}
-                    placeholder="Write a description here..."
-                    className="h-40 w-full resize-none rounded-b-2xl px-4 py-3 text-gray-900 focus:outline-none"
+                    id="language-description"
+                    maxLength={DESCRIPTION_LIMIT}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    className="mt-2 h-32 w-full resize-none rounded-3xl border border-gray-200 bg-gray-50 px-4 py-3 text-gray-900 shadow-inner focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-sm font-medium text-gray-700">Upload Photo (PNG or JPG)</label>
-                <input
-                  type="text"
-                  value={aboutInfo.photo.url}
-                  onChange={(e) => handleAboutPhotoUrl(e.target.value)}
-                  placeholder="https://cdn.obs.com/about/story.jpg"
-                  className="mt-2 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                />
-                <input
-                  id="about-photo"
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  className="hidden"
-                  onChange={(e) => handleAboutFile(e.target.files?.[0] ?? null)}
-                />
-                <label htmlFor="about-photo" className="mt-2 flex h-64 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-gray-300 text-center text-gray-500">
-                  {aboutInfo.photo.preview ? (
-                    <img src={aboutInfo.photo.preview} alt="About" className="h-full w-full rounded-2xl object-cover" />
+                <label htmlFor="icon-upload" className="text-sm font-semibold text-gray-700">
+                  Contract (PNG or JPG)
+                </label>
+                <div className="mt-3 rounded-3xl border-2 border-dashed border-gray-200 bg-gray-50 p-6 text-center text-gray-500">
+                  <input
+                    id="icon-upload"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    className="hidden"
+                    onChange={(event) => {
+                      handleIconUpload(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                  {pendingIcon ? (
+                    <div className="flex flex-col items-center gap-4">
+                      <img src={pendingIcon.preview} alt="Pending icon preview" className="h-32 w-32 rounded-2xl object-contain" />
+                      <div className="flex flex-wrap items-center justify-center gap-3 text-sm font-semibold">
+                        <label htmlFor="icon-upload" className="cursor-pointer rounded-xl border border-indigo-500 px-4 py-2 text-indigo-600">
+                          Replace
+                        </label>
+                        <button type="button" onClick={clearPendingIcon} className="rounded-xl border border-transparent px-4 py-2 text-rose-600">
+                          Remove
+                        </button>
+                      </div>
+                      <p className="text-xs font-semibold text-indigo-600">1 new icon ready to be saved.</p>
+                    </div>
                   ) : (
-                    <>
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-12 w-12 text-indigo-500">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                      </svg>
-                      <p className="mt-3 text-sm">
+                    <label htmlFor="icon-upload" className="flex cursor-pointer flex-col items-center gap-3">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-3xl text-indigo-500 shadow">
+                        <span aria-hidden>📄</span>
+                      </div>
+                      <p className="text-sm">
                         Drag and drop file or <span className="font-semibold text-indigo-600">Choose File</span> to Upload
                       </p>
-                      <span className="mt-4 inline-flex rounded-lg border border-indigo-600 px-6 py-2 text-sm font-semibold text-indigo-600">Upload</span>
-                    </>
+                      <span className="inline-flex rounded-xl border border-indigo-500 px-6 py-2 text-sm font-semibold text-indigo-600">Upload</span>
+                    </label>
                   )}
-                </label>
-                {aboutInfo.photo.preview && (
-                  <p className="mt-2 text-xs text-gray-500">Click the preview to replace the photo.</p>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-4">
+                  <h2 className="text-lg font-semibold text-gray-900">Language Icons</h2>
+                  <p className="text-sm text-gray-500">Uploaded icons appear below. Delete any card to remove it before saving.</p>
+                </div>
+
+                {existingIcons.length === 0 && !pendingIcon ? (
+                  <p className="rounded-2xl border border-dashed border-gray-200 bg-white px-6 py-10 text-center text-sm text-gray-500">
+                    No icons yet. Upload PNG or JPG assets using the field above.
+                  </p>
+                ) : (
+                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {existingIcons.map((icon) => (
+                      <div key={icon.id} className="relative rounded-3xl border border-gray-200 bg-gray-50 p-5 text-center shadow-sm">
+                        <button
+                          type="button"
+                          onClick={() => deleteExistingIcon(icon.id)}
+                          className="absolute left-4 top-4 rounded-full bg-white p-2 text-rose-600 shadow-sm"
+                          aria-label="Delete icon"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.6} stroke="currentColor" className="h-4 w-4">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                          </svg>
+                        </button>
+                        {icon.url ? (
+                          <img src={icon.url} alt="Language icon" className="mx-auto h-20 w-20 object-contain" />
+                        ) : (
+                          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-2xl bg-white text-3xl text-gray-400">🧱</div>
+                        )}
+                      </div>
+                    ))}
+
+                  </div>
+                )}
+
+                {deletedIconIds.length > 0 && (
+                  <p className="mt-4 text-xs font-semibold text-rose-500">
+                    {deletedIconIds.length} icon{deletedIconIds.length === 1 ? "" : "s"} will be removed when you save.
+                  </p>
                 )}
               </div>
             </div>
-          </section>
 
-          <section className="rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
-            <div className="mb-6 flex items-center justify-between">
-              <h3 className="text-xl font-semibold text-gray-900">Our Story Blocks</h3>
-              <p className="text-sm text-gray-500">Mission, vision, and passion cards</p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-              {highlightSections.map((section, index) => {
-                const inputId = `${section.key}-icon`;
-                return (
-                  <div key={section.key} className="flex flex-col gap-4 rounded-2xl border border-gray-200 p-5">
-                    <div className="flex items-center gap-4">
-                      <div className="flex-1">
-                        <label className="text-xs font-medium uppercase tracking-wide text-gray-500">Heading</label>
-                        <input
-                          type="text"
-                          value={section.heading}
-                          onChange={(e) => handleHighlightHeading(index, e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-900"
-                        />
-                      </div>
-                      <span className="rounded-full border border-indigo-200 px-3 py-1 text-xs font-semibold text-indigo-600">
-                        {section.description.length}/{HIGHLIGHT_DESCRIPTION_LIMIT}
-                      </span>
-                    </div>
-
-                    <div className="rounded-2xl border border-gray-200">
-                      <RichTextToolbar />
-                      <textarea
-                        maxLength={HIGHLIGHT_DESCRIPTION_LIMIT}
-                        value={section.description}
-                        onChange={(e) => handleHighlightDescription(index, e.target.value)}
-                        placeholder="Write a description here..."
-                        className="h-32 w-full resize-none rounded-b-2xl px-4 py-3 text-gray-900 focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-sm font-medium text-gray-700">Upload Icon (PNG or JPG)</label>
-                      <input
-                        type="text"
-                        value={section.icon.url}
-                        onChange={(e) => handleHighlightIconUrl(index, e.target.value)}
-                        placeholder="https://cdn.obs.com/icons/icon.png"
-                        className="mt-2 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                      />
-                      <input
-                        id={inputId}
-                        type="file"
-                        accept="image/png,image/jpeg"
-                        className="hidden"
-                        onChange={(e) => handleHighlightFile(index, e.target.files?.[0] ?? null)}
-                      />
-                      <label
-                        htmlFor={inputId}
-                        className="mt-2 flex h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-gray-300 text-center text-gray-500"
-                      >
-                        {section.icon.preview ? (
-                          <img src={section.icon.preview} alt={`${section.heading} icon`} className="h-full w-full rounded-2xl object-cover" />
-                        ) : (
-                          <>
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-10 w-10 text-indigo-500">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M7.5 12l4.5 4.5m0 0L16.5 12m-4.5 4.5V3" />
-                            </svg>
-                            <p className="mt-3 text-sm">
-                              Drag and drop file or <span className="font-semibold text-indigo-600">Choose File</span> to Upload
-                            </p>
-                            <span className="mt-4 inline-flex rounded-lg border border-indigo-600 px-6 py-2 text-sm font-semibold text-indigo-600">Upload</span>
-                          </>
-                        )}
-                      </label>
-                      {section.icon.preview && (
-                        <p className="mt-2 text-xs text-gray-500">Click the preview to replace the icon.</p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="flex flex-wrap items-center justify-end gap-4 border-t border-gray-100 px-8 py-6">
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-2xl border border-gray-300 px-6 py-3 text-sm font-semibold text-gray-600 hover:text-gray-900"
+              >
+                Reset
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="rounded-2xl bg-gradient-to-r from-indigo-500 to-indigo-600 px-8 py-3 text-sm font-semibold text-white shadow disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSubmitting ? "Saving..." : "Save Changes"}
+              </button>
             </div>
           </section>
-
-          <div className="flex justify-end gap-3 pb-10">
-            <button
-              type="button"
-              onClick={resetForm}
-              className="rounded-xl border border-gray-300 px-6 py-3 text-sm font-semibold text-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-700 px-8 py-3 text-sm font-semibold text-white shadow"
-            >
-              Save Page
-            </button>
-          </div>
-        </div>
-      </form>
-    </>
+        </form>
+      </div>
+    </div>
   );
 }
